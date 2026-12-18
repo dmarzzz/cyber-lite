@@ -91,6 +91,9 @@ def main(argv=None):
         print(scan.to_markdown(report))
         print("Saved to %s/report.md. Nothing else was changed." % core.tilde(core.private()))
     elif a.cmd == "remember":
+        here = memory.area_for(os.getcwd())
+        if here and here["apart"] and not a.area and a.type != "about":
+            a.area = here["slug"]  # said inside an area that is kept apart, so it stays there
         try:
             path = memory.remember(" ".join(a.text), a.why, a.how, a.name, a.type, a.area)
         except ValueError as e:
@@ -104,7 +107,8 @@ def main(argv=None):
             core.save("import memories")
         else:
             for c in memory.candidates():
-                print("%s  %s\n    %s  (%s)" % (c["id"], c["name"], core.redact(c["description"]), core.tilde(c["path"])))
+                print("%s  %s%s\n    %s  (%s)" % (c["id"], c["name"], "  [area: %s]" % c["area"] if c["area"] else "",
+                                                 core.redact(c["description"]), core.tilde(c["path"])))
     elif a.cmd == "search":
         _, left = search.refresh(budget=10)
         hits = search.search(" ".join(a.words), a.limit, memory.area_for(os.getcwd()), a.all, a.kind)

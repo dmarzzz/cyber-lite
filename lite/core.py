@@ -1,9 +1,11 @@
 """Shared pieces: where things are, safe file writes, frontmatter, redaction."""
+import hashlib
 import json
 import os
 import re
 import subprocess
 import tempfile
+import unicodedata
 from pathlib import Path
 
 KIT = Path(__file__).resolve().parent.parent
@@ -142,7 +144,13 @@ def render(meta, body):
 
 
 def slug(text):
-    return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")[:60].strip("-") or "note"
+    """A file name from any text. Letters a file name cannot carry leave a short code, so two names never become one."""
+    plain = unicodedata.normalize("NFKD", text)
+    plain = "".join(c for c in plain if not unicodedata.combining(c))
+    out = re.sub(r"[^a-z0-9]+", "-", plain.lower()).strip("-")[:60].strip("-")
+    if not out or any(ord(c) > 127 and unicodedata.category(c)[0] in "LNS" for c in plain):
+        out = (out + "-" + hashlib.sha1(text.encode("utf-8", "replace")).hexdigest()[:6]).strip("-")
+    return out
 
 
 SECRET = re.compile(

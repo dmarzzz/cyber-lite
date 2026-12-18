@@ -300,6 +300,7 @@ def search(query, limit=8, area=None, everything=False, kind=None):
     terms = list(dict.fromkeys(w for w in re.findall(r"\w+", query.lower()) if re.search(r"[^\W_]", w)))[:32]
     terms = ['"%s"' % w for w in ([w for w in terms if w not in COMMON] or terms)]
     root, cache = str(core.data() / "areas") + os.sep, {}
+    private = {str(p) for p, _, _, where in memory.systems() if where in hidden}
 
     def slug(key, find):
         if key not in cache:
@@ -310,6 +311,8 @@ def search(query, limit=8, area=None, everything=False, kind=None):
     def is_hidden(path, *cwds):
         if not hidden:
             return False
+        if path in private:
+            return True
         if path.startswith(root) and path[len(root):].split(os.sep)[0] in hidden:
             return True
         if any(slug(p, lambda: memory.area_for(p, known)) in hidden for p in (os.path.dirname(path),) + cwds if p):

@@ -36,32 +36,92 @@ def claim():
 
 
 def answers():
-    a = core.read_json(core.private() / "answers.json")
-    if a is not None and not isinstance(a, dict):
-        raise SystemExit("answers.json should hold one JSON object.")
-    return a or {}
+    """What the user decided, checked. A mistake stops here, before anything is written."""
+    path = core.private() / "answers.json"
+    if not path.exists():
+        return {}
+    a, wrong = core.read_json(path), []
+    if not isinstance(a, dict):
+        raise SystemExit("%s is not a valid JSON object. Nothing was changed." % core.tilde(path))
+
+    def check(ok, text):
+        if not ok:
+            wrong.append(text)
+        return ok
+
+    def texts(v):
+        return isinstance(v, list) and all(isinstance(x, str) and x.strip() for x in v)
+    for key in ("open", "take"):
+        check(texts(a.get(key) or []), '"%s" should be a list of texts' % key)
+    for key in ("me", "home"):
+        check(isinstance(a.get(key) or "", str), '"%s" should be text' % key)
+    for key in ("areas", "systems"):
+        a[key] = a.get(key) or []
+        if not check(isinstance(a[key], list) and all(isinstance(x, dict) for x in a[key]), '"%s" should be a list of objects' % key):
+            a[key] = []
+        a[key] = [{k: v for k, v in x.items() if v is not None} for x in a[key]]
+        a[key] = [x for x in a[key] if check(isinstance(x.get("name"), str) and x["name"].strip(), 'every entry in "%s" needs a name' % key)]
+        for x in a[key]:
+            x["name"] = " ".join(x["name"].split())
+        slugs = [core.slug(x["name"]) for x in a[key]]
+        check(len(set(slugs)) == len(slugs), 'two entries in "%s" have nearly the same name' % key)
+    for x in a["areas"]:
+        paths = x.setdefault("paths", [])
+        if check(texts(paths), 'the folders of "%s" should be a list' % x["name"]):
+            check(not any("," in p for p in paths), 'a folder of "%s" has a comma in its name, which is not supported' % x["name"])
+            check(not any(os.path.realpath(os.path.expanduser(p)) in ("/", os.path.realpath(str(core.home()))) for p in paths),
+                  '"%s" cannot be your whole home folder' % x["name"])
+        check(isinstance(x.get("apart", False), bool), '"apart" of "%s" should be true or false' % x["name"])
+    for x in a["systems"]:
+        if x.get("choice") == "retired":
+            x.update(choice="leave", status="retired")
+        check(x.get("choice", "link") in ("use", "read", "link", "leave"), 'choice of "%s" should be use, read, link or leave' % x["name"])
+        check(x.get("status", "active") in ("active", "retired"), 'status of "%s" should be active or retired' % x["name"])
+        check(all(isinstance(x.get(k, ""), str) for k in ("description", "how", "area")), '"%s" has something that should be text' % x["name"])
+        check(not x.get("area") or core.slug(str(x["area"])) in [core.slug(y["name"]) for y in a["areas"]],
+              'the area of "%s" is not in "areas"' % x["name"])
+    if wrong:
+        raise SystemExit("answers.json needs fixing. Nothing was changed.\n- " + "\n- ".join(wrong))
+    return a
 
 
-def put(path, meta, body):
-    """Update the top part of a file. Text the user wrote below it stays."""
+def put(path, meta, body, replace=False):
+    """Update the top part of a file. Text the user wrote below it stays, unless the answer itself changed."""
     old_meta, old_body = core.parse(core.read(path))
-    text = core.render(dict(old_meta, **meta), old_body or body)
+    text = core.render(dict(old_meta, **meta), body if replace else old_body or body)
     if text != core.read(path):
         core.write(path, text)
 
 
 def file_answers(a, report):
     """Turn the answers into Markdown files. Anything unanswered goes to open.md."""
+    before = core.read_json(core.private() / "answers-applied.json", {})
     if a.get("me"):
         memory.remember(a["me"], name="about-me", type="about")
     for area in a.get("areas") or []:
         paths = ", ".join(core.tilde(os.path.expanduser(p)) for p in area.get("paths", []))
-        put(core.data() / "areas" / core.slug(area["name"]) / "area.md",
-            {"name": area["name"], "paths": paths, "apart": "yes" if area.get("apart") else "no"}, "# " + area["name"])
+        folder = core.data() / "areas" / core.slug(area["name"])
+        old = core.data() / "areas" / core.slug(str(area.get("was") or area["name"]))
+        if old != folder and old.exists() and not folder.exists():
+            os.rename(str(old), str(folder))
+        meta = core.parse(core.read(folder / "area.md"))[0]
+        now = {p.strip() for p in paths.split(",")}
+        gone = {p.strip() for k in ("was", "paths") for p in meta.get(k, "").split(",") if p.strip()} - now
+        put(folder / "area.md", {"name": area["name"], "paths": paths, "was": ", ".join(sorted(gone)),
+                                 "apart": "yes" if area.get("apart") else "no"}, "# " + area["name"])
     for s in a.get("systems") or []:
         put(core.data() / "systems" / (core.slug(s["name"]) + ".md"),
             {"name": s["name"], "choice": s.get("choice", "link"), "status": s.get("status", "active"),
-             "description": core.redact(s.get("description", ""))}, core.redact(s.get("how") or "# " + s["name"]))
+             "area": s.get("area", ""), "description": core.redact(s.get("description", ""))},
+            core.redact(s.get("how") or "# " + s["name"]),
+            replace=bool(s.get("how")) and s["how"] != {x.get("name"): x.get("how") for x in before.get("systems") or []}.get(s["name"]))
+    if a:
+        core.write_json(core.private() / "answers-applied.json", a)
+        for kind in ("areas", "systems"):
+            kept = {core.slug(x["name"]) for x in a[kind]} | {"unsorted", "home-machine"}
+            for p in sorted((core.data() / kind).glob("*")):
+                if p.stem not in kept and not p.name.startswith("."):
+                    print("Still there, though not in the answers: %s. Delete it if you no longer want it." % core.tilde(p))
     if a.get("home"):
         put(core.data() / "systems" / "home-machine.md",
             {"name": "home machine", "choice": "link", "status": "active",
@@ -103,9 +163,11 @@ def main(plan_only=False, yes=False):
         if input("\nMake these changes? [y/N] ").strip().lower() not in ("y", "yes"):
             print("Nothing has been changed.")
             return 1
+    core.save("before setup")
     file_answers(a, report)
     memory.install_starter()
     memory.take(a.get("take") or [])
+    memory.separate()
     memory.import_repos(report)
     memory.build_index()
     core.save("setup %s" % core.VERSION)

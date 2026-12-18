@@ -58,8 +58,9 @@ def areas():
     out = []
     for f in sorted((core.data() / "areas").glob("*/area.md")):
         meta, _ = core.parse(core.read(f))
-        paths = [core.home() / Path(p.strip()).expanduser() for p in meta.get("paths", "").split(",") if p.strip()]
-        out.append({"slug": f.parent.name, "name": meta.get("name") or f.parent.name, "paths": paths,
+        paths, was = ([core.home() / Path(p.strip()).expanduser() for p in meta.get(k, "").split(",") if p.strip()]
+                      for k in ("paths", "was"))  # was = folders it used to have, so old sessions still belong to it
+        out.append({"slug": f.parent.name, "name": meta.get("name") or f.parent.name, "paths": paths, "was": was,
                     "apart": meta.get("apart", "").lower() in ("yes", "true", "1")})
     return out
 
@@ -83,7 +84,7 @@ def _real(path):
 def _longest(known, test):
     best, size = None, -1
     for a in known:
-        for p in a["paths"]:
+        for p in a["paths"] + a.get("was", []):
             if len(_real(p)) > size and test(p):
                 best, size = a, len(_real(p))
     return best
@@ -168,7 +169,7 @@ def remember(text, why="", how="", name="", type="correction", area=""):
     meta, old_body = core.parse(core.read(path))
     if (meta.get("type"), old_body) != (type, body.strip()):
         core.ensure_private()
-        core.write(path, core.render({"name": " ".join(name.split()) or path.stem, "description": describe(text),
+        core.write(path, core.render({"name": " ".join(name.split()) or path.stem, "description": describe(text, 400 if type == "about" else 160),
                                       "type": type, "source": meta.get("source"),
                                       "added": time.strftime("%Y-%m-%d %H:%M:%S")}, body))
     build_index()
@@ -201,13 +202,20 @@ def _entries():
         else:
             out.append(("Areas", a["name"], "../areas/%s/area.md" % a["slug"],
                         ", ".join(core.tilde(p) for p in a["paths"]) or "no folders yet"))
+    apart = {a["slug"] for a in areas() if a["apart"]}
+    out += [("Systems", name, "../systems/" + p.name, text) for p, name, text, area in systems() if area not in apart]
+    add("lesson", "Lessons")
+    return out
+
+
+def systems():
+    """[(file, name, one line, area short name or "")] for everything the user already runs."""
+    out, says = [], {"use": "use it", "read": "read only", "link": "good to know", "leave": "leave it alone"}
     for p in sorted((core.data() / "systems").glob("*.md")):
         meta, body = core.parse(core.read(p))
-        text = meta.get("description") or describe(body)
-        state = meta.get("status", "active").lower()
-        state = "retired, do not use" if state == "retired" else state + ", " + meta.get("choice", "link")
-        out.append(("Systems", meta.get("name") or p.stem, "../systems/" + p.name, state + ". " + text))
-    add("lesson", "Lessons")
+        state = "retired, do not use" if meta.get("status") == "retired" else says.get(meta.get("choice"), "good to know")
+        out.append((p, meta.get("name") or p.stem, state + ". " + (meta.get("description") or describe(body)),
+                    core.slug(meta["area"]) if meta.get("area") else ""))
     return out
 
 
@@ -248,7 +256,27 @@ def area_index(area):
     found = _load(core.data() / "areas" / find_area(area)["slug"] / "memory")
     found.sort(key=lambda m: m["added"], reverse=True)
     found.sort(key=lambda m: TYPES.index(m["type"]))
-    return [_line(m["name"], core.tilde(m["path"]), m["description"], 250) for m in found]
+    lines = [_line(m["name"], core.tilde(m["path"]), m["description"], 250) for m in found]
+    slug = find_area(area)["slug"]
+    return lines + [_line(name, core.tilde(p), text, 250) for p, name, text, where in systems() if where == slug]
+
+
+def separate():
+    """When an area becomes kept apart, move its memories out of the shared folder. Returns how many moved."""
+    known, count = areas(), 0
+    apart = {a["slug"] for a in known if a["apart"]}
+    for m in _load(core.data() / "memory") if apart else []:
+        hit = re.search(r"(.*/projects/([^/]+))/memory/[^/]+$", m["source"])
+        if not hit:
+            continue
+        folder = Path(hit.group(1)).expanduser()
+        area = project_area(hit.group(2), project_cwd(folder), known)
+        if area and area["slug"] in apart:
+            to = _file_for(core.data() / "areas" / area["slug"] / "memory", m["path"].stem, lambda p: False)
+            to.parent.mkdir(parents=True, exist_ok=True)
+            os.replace(str(m["path"]), str(to))
+            count += 1
+    return count
 
 
 # Bringing in what already exists
@@ -304,8 +332,13 @@ def report_projects(report):
 
 def import_repos(report):
     """One page per repo, from plain facts. A repo that has a page anywhere is left alone. Returns pages written."""
-    root, known, count = core.data() / "areas", areas(), 0
-    have = {_real(Path(core.parse(core.read(p))[0].get("path", "/")).expanduser()) for p in root.glob("*/projects/*.md")}
+    root, known, count, have, moved = core.data() / "areas", areas(), 0, set(), {}
+    for p in sorted(root.glob("*/projects/*.md")):
+        meta, body = core.parse(core.read(p))
+        here = Path(meta.get("path", "/")).expanduser()
+        have.add(_real(here))
+        if not here.exists():
+            moved[meta.get("name"), "".join(re.findall(r"(?m)^- Remote: (.+)$", body))] = p
     for item in report_projects(report):
         path = Path(str(item["path"])).expanduser()
         if _real(path) in have:
@@ -319,6 +352,12 @@ def import_repos(report):
                           "- Path: " + core.tilde(path), "- Remote: " + (remote or "none"),
                           "- Last commit when imported: " + core.redact(str(item.get("last_commit") or "unknown")),
                           "- Read first: " + (", ".join(guides) or "no instruction files")])
+        old = moved.pop((name, remote or "none"), None) if remote else None
+        if old:  # the same repo in a new folder: keep its page, correct the path
+            meta, text = core.parse(core.read(old))
+            core.write(old, core.render(dict(meta, path=core.tilde(path)),
+                                        re.sub(r"(?m)^- Path: .*$", lambda m: "- Path: " + core.tilde(path), text, count=1)))
+            continue
         page = _file_for(root / (area["slug"] if area else "unsorted") / "projects", core.slug(name), lambda p: False)
         core.ensure_private()
         core.write(page, core.render({"name": name, "path": core.tilde(path), "description": about}, body))

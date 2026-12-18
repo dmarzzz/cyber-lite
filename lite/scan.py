@@ -99,7 +99,7 @@ class Look:
     """The shared view of the machine for one scan."""
 
     def __init__(self, allow=()):
-        self.home, self.kept, self.lock = str(core.home()), {}, threading.Lock()
+        self.home, self.kept, self.lock, self.broken = str(core.home()), {}, threading.Lock(), set()
         agreed = {os.path.basename(str(a).rstrip("/")).lower() for a in allow}
         self.guarded = [g for g in GUARDED if g.lower() not in agreed]
         self.unseen = [g for g in self.guarded if g != "Library" and os.path.lexists(os.path.join(self.home, g))]
@@ -124,11 +124,11 @@ class Look:
             return ""
 
     def json(self, path):
-        """A JSON object, {} if the file is missing or broken."""
+        """A JSON object, {} if the file is missing or broken. Broken ones are kept in self.broken."""
         try:
-            got = json.loads(self.text(path, 50000000))
+            got = json.loads(self.text(path, 50000000) or "{}")
         except ValueError:
-            got = {}
+            got = self.broken.add(str(path))
         return got if isinstance(got, dict) else {}
 
     def names(self, folder):
@@ -332,6 +332,7 @@ def claude(look):
             items.append({"name": "~/" + p.name, "path": str(p), "bytes": p.stat().st_size, "link": p.is_symlink()})
     extra = sorted({"%s (%s)" % m[:2] for m in look.mcp() if m[2] not in folders})
     notes += ["MCP servers set inside projects: " + ", ".join(extra)] if extra else []
+    notes += ["%s is not valid JSON, so it was not read" % p for p in sorted(look.broken)]
     notes += ["There is a dotfiles folder (~/%s). It may own CLAUDE.md." % n
               for n in (".local/share/chezmoi", ".dotfiles", "dotfiles") if Path(look.home, n).exists()]
     return {"items": items, "notes": notes, "status": "not installed" if code == 127 and not items else ""}
@@ -379,15 +380,16 @@ def background(look):
     code, out, err = core.run(["lsof", "-nPw", "-iTCP", "-sTCP:LISTEN", "-Fcn"], 6)
     if code and (code != 1 or err.strip()):
         notes.append("Open ports: " + why(code, err))
-    ports, who = Counter(), ""
+    ports, who = {}, ""
     for line in out.splitlines():
         host, _, port = line[1:].rpartition(":")
-        if line[:1] == "c":
+        if line[0] == "c":
             who = program(line[1:].replace("\\x20", " "))
-        elif port.isdigit():
-            ports[who, int(port)] |= host not in ("127.0.0.1", "[::1]", "localhost")
-    items += [{"name": who, "kind": "open port", "port": port, "reach": "other devices may reach it" if wide else "this Mac only"}
-              for (who, port), wide in sorted(ports.items())]
+        elif line[0] == "n" and port.isdigit():
+            reach = "this Mac only" if host in ("127.0.0.1", "[::1]", "localhost") else "other devices may reach it"
+            ports.setdefault((who, reach), set()).add(int(port))
+    items += [{"name": who, "kind": "open port", "ports": sorted(n), "reach": reach}
+              for (who, reach), n in sorted(ports.items())]
     return {"items": items, "notes": notes}
 
 
@@ -481,7 +483,7 @@ def network(look):
     tool, item = shutil.which("tailscale"), {"name": "Tailscale", "state": "installed, not running"}
     if not tool and not os.path.exists(TAILSCALE_APP):
         return {"items": [], "status": "not installed", "notes": absent(["Tailscale"])}
-    if not tool and not any("tailscale" in p[0].lower() for p in look.processes()):
+    if not tool and not any("tailscale" in p[0].lower() for p in look.running()[0]):
         return {"items": [item]}  # asking through the app could open it
 
     def ask(*args):
@@ -541,7 +543,8 @@ def projects(look):
                 "readme": clean(next((x for x in lines if len(x) > 15 and re.match(r"[\w\"']", x)), ""))}
 
     with ThreadPoolExecutor(8) as pool:
-        items = list(pool.map(one, [(r, r) for r in sorted(tree["repos"], key=lambda r: os.stat(r + "/.git").st_mtime, reverse=True)] + extra))
+        newest = sorted(tree["repos"], key=lambda r: os.stat(r + "/.git").st_mtime, reverse=True)
+        items = list(pool.map(one, [(r, r) for r in newest] + extra))
     unknown = sum(i["dirty"] is None for i in items)
     if unknown:
         notes.append("%d repos could not be checked for unsaved changes in the time allowed" % unknown)
