@@ -195,6 +195,33 @@ class WithRestic(BackupCase):
         self.assertIsNone(KEY.search(screen))
         self.assertEqual([self.key], list(self.keychain().values()))
 
+    def test_the_new_mac_steps_in_the_readme(self):
+        self.real_restic()
+        shutil.rmtree(str(self.data))
+        put(self.home / ".claude" / "CLAUDE.md", "old mac\n")
+        self.lite("setup", "--yes")
+        self.lite("remember", "Walrus rule")
+        self.set_up()
+        (self.root / "keychain.json").unlink()
+        shutil.rmtree(str(self.data))
+        shutil.rmtree(str(self.home / ".claude"))
+        put(self.home / ".claude" / "CLAUDE.md", "new mac\n")
+        code, screen = self.terminal(["restore", str(self.data), "--from", str(self.drive)], [("Backup key", self.key)])
+        self.assertEqual(0, code, screen)
+        self.assertEqual("", backup.problem())
+        self.assertNotIn("No such", self.lite("setup", "--yes")[1])
+        self.assertIn("Walrus", core.read(self.data / "memory" / "INDEX.md"))
+        self.assertIn("cyber-lite:start", core.read(self.home / ".claude" / "CLAUDE.md"))
+        self.lite("undo")
+        self.assertEqual("new mac\n", core.read(self.home / ".claude" / "CLAUDE.md"))
+
+    def test_a_restore_that_stops_halfway_leaves_nothing(self):
+        self.real_restic()
+        self.set_up()
+        with mock.patch.object(backup, "put_back", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+            backup.restore(str(self.root / "back"))
+        self.assertEqual([], [n for n in os.listdir(str(self.root)) if "back" in n or "restore" in n])
+
     def test_wrong_last_group_stops_before_anything_exists(self):
         self.real_restic()
         code, screen = self.terminal(["setup", str(self.drive)], [("last group", "0000")] * 3)

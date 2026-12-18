@@ -84,9 +84,11 @@ def _real(path):
 def _longest(known, test):
     best, size = None, -1
     for a in known:
-        for p in a["paths"] + a.get("was", []):
-            if len(_real(p)) > size and test(p):
-                best, size = a, len(_real(p))
+        # A folder an area has now beats the same folder that another area used to have.
+        for p, now in [(p, 0.5) for p in a["paths"]] + [(p, 0) for p in a.get("was", [])]:
+            length = len(_real(p)) + now
+            if length > size and test(p):
+                best, size = a, length
     return best
 
 
@@ -141,6 +143,7 @@ def _file_for(folder, base, same):
     return p
 
 
+@core.locked()
 def remember(text, why="", how="", name="", type="correction", area=""):
     text, why, how, name = (core.redact(str(x or "").strip()) for x in (text, why, how, name))
     if not text:
@@ -329,6 +332,11 @@ def report_projects(report):
             for i in s.get("items", []) if i.get("path")]
 
 
+def _address(path):
+    from . import projects
+    return projects.clean_remote(core.run(["git", "-C", str(path), "config", "--get", "remote.origin.url"])[1])
+
+
 def import_repos(report):
     """One page per repo, from plain facts. A repo that has a page anywhere is left alone. Returns pages written."""
     root, known, count, have, moved = core.data() / "areas", areas(), 0, set(), {}
@@ -336,6 +344,9 @@ def import_repos(report):
         meta, body = core.parse(core.read(p))
         here = Path(meta.get("path", "/")).expanduser()
         have.add(_real(here))
+        if (here / ".git").exists() and not meta.get("remote") and _address(here):
+            from . import tasks  # pages from before 0.2 have no address to clone from
+            core.write(p, tasks.change(core.read(p), {"remote": _address(here)}))
         if not here.exists():
             moved[meta.get("name"), "".join(re.findall(r"(?m)^- Remote: (.+)$", body))] = p
     for item in report_projects(report):
@@ -353,13 +364,14 @@ def import_repos(report):
                           "- Read first: " + (", ".join(guides) or "no instruction files")])
         old = moved.pop((name, remote or "none"), None) if remote else None
         if old:  # the same repo in a new folder: keep its page, correct the path
-            meta, text = core.parse(core.read(old))
-            core.write(old, core.render(dict(meta, path=core.tilde(path)),
-                                        re.sub(r"(?m)^- Path: .*$", lambda m: "- Path: " + core.tilde(path), text, count=1)))
+            from . import tasks
+            text = tasks.change(core.read(old), {"path": core.tilde(path)})
+            core.write(old, re.sub(r"(?m)^- Path: .*$", lambda m: "- Path: " + core.tilde(path), text, count=1))
             continue
         page = _file_for(root / (area["slug"] if area else "unsorted") / "projects", core.slug(name), lambda p: False)
         core.ensure_private()
-        core.write(page, core.render({"name": name, "path": core.tilde(path), "description": about}, body))
+        core.write(page, core.render({"name": name, "path": core.tilde(path), "remote": _address(path),
+                                      "description": about}, body))
         count += 1
     if count:
         core.save("import %d repos" % count)

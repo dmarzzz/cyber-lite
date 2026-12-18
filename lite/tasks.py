@@ -32,7 +32,7 @@ def change(text, values):
     lines = front.group(1).split("\n") if front else []
     rest = text[front.end():] if front else "\n" + text
     for key, value in values.items():
-        value = re.sub(r"\s*\n\s*", " ", str(value or "")).strip()
+        value = core.one_line(re.sub(r"\s*\n\s*", " ", str(value or "")))
         if len(value) > 1 and value[0] == value[-1] and value[0] in "\"'":
             quote = "'" if value[0] == '"' else '"'
             value = quote + value + quote if quote not in value else value
@@ -168,6 +168,7 @@ def _project(id, area="", among=None):
     return pick([p for p in found if p["id"] == id and p["area"] == area] or found, id, "project")
 
 
+@core.locked()
 def add(name, body="", project="", area="", due=""):
     """Make a task. One with the same name that is not done yet is returned instead, with "new" False."""
     name, body = _split(name, body)
@@ -188,12 +189,14 @@ def add(name, body="", project="", area="", due=""):
     return dict(_write(path, text, "add " + path.stem), new=True)
 
 
+@core.locked()
 def set_status(id, status, note=""):
     if status not in STATUSES:
         raise ValueError("Status must be one of: %s." % ", ".join(STATUSES))
     return _update(get(id), {"status": status}, note)
 
 
+@core.locked()
 def edit(id, name=None, body=None, due=None, project=None, area=None):
     """Change what is given. An empty text clears it. A new area moves the file and never writes over another."""
     task, values = get(id), {}

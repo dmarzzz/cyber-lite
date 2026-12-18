@@ -48,8 +48,8 @@ def lines(cwd):
         return out
     area = memory.area_for(cwd)
     out += project_lines(cwd)
+    out += task_lines(area or {"slug": "unsorted"})
     if area:
-        out += task_lines(area)
         notes = memory.area_index(area)
         if notes:
             out.append("This folder is part of %s. Its notes are in %s/areas/%s/memory:"

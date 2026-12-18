@@ -14,14 +14,20 @@ TOOLS = "Read|Edit|Write|NotebookEdit|Glob|Grep|Bash"
 def targets(tool, given, cwd):
     """Every path a tool call names."""
     if tool == "Bash":
-        words = re.findall(r"\"([^\"]+)\"|'([^']+)'|((?:\\.|[^\s\"'|;&<>()=])+)", given.get("command") or "")
-        found = [re.sub(r"\\(.)", r"\1", "".join(w)) for w in words]
-        found = [w for w in found if "/" in w or w == ".."]
+        command = (given.get("command") or "").replace("${HOME}", "~").replace("$HOME", "~")
+        moves, found = re.search(r"\b(?:cd|pushd)\s+\S+", command), []
+        for m in re.finditer(r"(?:\"[^\"]*\"|'[^']*'|\\.|[^\s\"'|;&<>()=])+", command):
+            word = re.sub(r"\\(.)", r"\1", re.sub(r"[\"']", "", m.group()))
+            if word.startswith(("/", "~")):
+                found.append(word)
+            # After a cd nobody knows where .. points, and a word like ../x may be a search pattern.
+            elif ".." in word and (not moves or m.start() < moves.end()) and os.path.exists(os.path.join(cwd, word)):
+                found.append(word)
+        found = list(dict.fromkeys(found))[:300]
     else:
-        found = [given.get(k) for k in ("file_path", "notebook_path", "path", "pattern", "glob")]
+        found = [given.get(k) for k in ("file_path", "notebook_path", "path") + (("pattern",) if tool == "Glob" else ())]
     for f in found:
         if isinstance(f, str) and f:
-            f = f.replace("${HOME}", "~").replace("$HOME", "~")
             yield os.path.join(cwd, os.path.expanduser(re.split(r"[*?\[{]", f)[0]))
 
 
@@ -31,8 +37,11 @@ def owner(path, known):
     if path.startswith(root):
         name = path[len(root):].split("/")[0]
         return next((a for a in known if a["slug"] == name), None)
-    m = re.search(r"/projects/(-[^/]+)", path)
-    return (memory.project_area(m.group(1), "", known) if m else None) or memory.area_for(path, known)
+    m = re.match(r".*/projects/(-[^/]+)", path)
+    if m:  # Claude's history of one folder. If the folder cannot be told, let it pass
+        cwd = memory.project_cwd(m.group())
+        return memory.area_for(cwd, known) if cwd else None
+    return memory.area_for(path, known)
 
 
 def blocked(tool, given, cwd):

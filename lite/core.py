@@ -1,4 +1,6 @@
 """Shared pieces: where things are, safe file writes, frontmatter, redaction."""
+import contextlib
+import fcntl
 import hashlib
 import json
 import os
@@ -131,15 +133,20 @@ def parse(text):
     if not m:
         return {}, text
     meta = {}
-    for line in m.group(1).splitlines():
+    for line in m.group(1).split("\n"):
         kv = re.match(r"\s*([\w-]+):\s*(.*)$", line)
         if kv and kv.group(2):
             meta[kv.group(1)] = kv.group(2).strip().strip("\"'")
     return meta, m.group(2).strip()
 
 
+def one_line(text):
+    """No character that any reader could take for a new line, so a value can never add a setting of its own."""
+    return re.sub(r"[\x00-\x1f\x7f\x85\u2028\u2029]+", " ", str(text)).strip()
+
+
 def render(meta, body):
-    lines = ["%s: %s" % (k, str(v).replace("\n", " ")) for k, v in meta.items() if v not in (None, "")]
+    lines = ["%s: %s" % (k, one_line(v)) for k, v in meta.items() if v not in (None, "")]
     return "---\n" + "\n".join(lines) + "\n---\n\n" + body.strip() + "\n"
 
 
@@ -169,6 +176,15 @@ ASSIGNED = re.compile(
 def redact(text):
     """Blank out anything that looks like a key or password. Use on everything shown or stored."""
     return ASSIGNED.sub(r"\1[hidden]", SECRET.sub("[hidden]", text))
+
+
+@contextlib.contextmanager
+def locked():
+    """One writer at a time, so two sessions never lose each other's notes."""
+    ensure_private()
+    with open(str(private() / "notes.lock"), "a") as f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        yield
 
 
 def git_data(*args):

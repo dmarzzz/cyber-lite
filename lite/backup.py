@@ -35,6 +35,10 @@ REASONS = {10: "there is no backup at that place", 11: "another program is using
            3: "some files could not be read"}
 
 
+UNREACHABLE = re.compile(r"(?i)timed? ?out|too long|unreachable|no route|refused|reset by peer|no such host|not resolve|"
+                         r"unexpected EOF|connection (?:closed|lost)|network|ssh exited|unable to (?:start|open).*(?:sftp|ssh)")
+
+
 class Stop(Exception):
     """Something the user should read. The message is the whole story."""
 
@@ -148,6 +152,10 @@ def must(result, doing):
     code, out, err = result
     if code:
         lines = [l for l in err.strip().splitlines() if l.strip()]
+        for i, l in enumerate(lines):
+            if l.startswith("{"):
+                with contextlib.suppress(ValueError, AttributeError):
+                    lines[i] = json.loads(l).get("message") or l
         detail = ([l for l in lines if l.startswith("Fatal")] or lines or ["no reason given"])[-1]
         raise Stop("%s failed: %s" % (doing, REASONS.get(code) or core.redact(detail)[:300]))
     return out
@@ -362,10 +370,13 @@ def run_now(check=False):
         except Exception as e:  # whatever went wrong, it must show up in problem()
             if cfg and not present(cfg["repo"]):
                 raise Away("The backup drive was unplugged before the backup finished.")
+            if cfg and not cfg["repo"].startswith("/") and UNREACHABLE.search(str(e)):
+                note(cfg, last_miss=str(e)[:300])
+                raise Away("%s cannot be reached right now. The backup tries again later." % cfg["repo"])
             if cfg:
                 note(cfg, last_error=str(e) if isinstance(e, Stop) else core.redact(repr(e))[:300])
             raise
-        note(cfg, last_good=int(time.time()), last_error="")
+        note(cfg, last_good=int(time.time()), last_error="", last_miss="")
         prune(cfg, key)
     return said
 
@@ -394,12 +405,23 @@ def restore(folder, source_dest="", wanted=""):
         return
     if not present(str(target / "x")) and str(target).startswith(VOLUMES + "/"):
         raise Away("That drive is not plugged in.")
-    target.mkdir(parents=True, exist_ok=True)
-    os.chmod(str(target), 0o700)
+    if len({s["hostname"] for s in have}) > 1:
+        raise Stop("This backup holds copies from more than one Mac: %s.\nRun the same without a folder to list them, "
+                   "then choose one with --id." % ", ".join(sorted({s["hostname"] for s in have})))
+    target.parent.mkdir(parents=True, exist_ok=True)
+    part = Path(tempfile.mkdtemp(prefix=".lite-restore-", dir=str(target.parent)))  # moved into place only when complete
     try:
-        put_back(repo, key, have[-1], target, cloud)
-    except Stop as e:
-        raise Stop("%s\nWhat is in %s is not complete. Delete it before trying again." % (e, core.tilde(target)))
+        put_back(repo, key, have[-1], part, cloud)
+        if source_dest:  # these describe the old Mac, not this one
+            for name in ("private/backup.json", "installed.json", "private/report.json", "private/report.md"):
+                with contextlib.suppress(FileNotFoundError):
+                    (part / name).unlink()
+        os.chmod(str(part), 0o700)
+        if target.exists():
+            target.rmdir()
+        os.rename(str(part), str(target))
+    finally:
+        shutil.rmtree(str(part), ignore_errors=True)
     print("Restored the copy from %s into %s" % (have[-1]["time"][:16].replace("T", " "), core.tilde(target)))
 
 
@@ -413,7 +435,7 @@ def status():
     print("Goes to:    %s\nLast good:  %s" % (core.tilde(cfg["repo"]), ago(cfg.get("last_good", 0))))
     if not present(cfg["repo"]):
         print("Right now:  the drive is not plugged in")
-    for label, name in (("Last error: ", "last_error"), ("Old copies could not be thinned out: ", "prune_error")):
+    for label, name in (("Last error: ", "last_error"), ("Last try could not reach it: ", "last_miss"), ("Old copies could not be thinned out: ", "prune_error")):
         if cfg.get(name):
             print(label + cfg[name])
 

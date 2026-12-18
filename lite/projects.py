@@ -16,6 +16,8 @@ ADDRESS = re.compile(r"\w[\w+.-]*://.+|(?:[^/\s]+@)?[\w.-]+:[^/\s].*")
 def clean_remote(url):
     """A clone address with every password or token taken out. "" when that cannot be done safely."""
     url = str(url or "").strip()
+    if core.one_line(url) != url:
+        return ""
     m = re.match(r"(\w[\w+.-]*)://([^/]*)(.*)", url)
     if m:
         user, host = m.group(2).rpartition("@")[::2]
@@ -50,6 +52,7 @@ def get(id):
     return tasks.pick(projects(), id, "project")
 
 
+@core.locked()
 def update(id, area=None, **values):
     """Change some lines of a page. A new area moves the page and never writes over another."""
     p = get(id)
@@ -60,7 +63,7 @@ def update(id, area=None, **values):
     plain = re.sub(r"\$\{?\w+\}?", "$", check)  # a variable is fine, a key is not
     if core.redact(plain) != plain:
         raise ValueError("That check seems to hold a key or password. Keep it in the repo's own settings file instead.")
-    if "\n" in check:
+    if core.one_line(check) != check:
         raise ValueError("The check must be one line. Put longer ones in a script in the repo.")
     values = {k: v if k == "check" else core.redact(v) for k, v in values.items()}
     page, area = p["page"], tasks.area_slug(area) if area else p["area"]
@@ -108,7 +111,7 @@ def add(where, area="", to=""):
     elif ADDRESS.fullmatch(where.strip()):
         remote = clean_remote(where)
         if not remote:
-            raise ValueError("That address holds something that looks like a password. Use the plain one.")
+            raise ValueError("That address holds a password or an odd character. Use the plain one.")
         folders = memory.find_area(slug)["paths"] if slug and slug != "unsorted" else []
         parent = Path(os.path.abspath(str(Path(to).expanduser() if to else folders[0] if folders else Path.cwd())))
         path = parent / (re.sub(r"\.git$", "", re.split(r"[/:]", remote.rstrip("/"))[-1]) or "repo")

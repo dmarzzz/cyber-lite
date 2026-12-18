@@ -30,7 +30,8 @@ def claim():
     if not (d / ".git").exists():
         core.git_data("init", "-q")
     guard = d / ".git" / "hooks" / "pre-push"
-    if (d / ".git").is_dir() and core.read(guard) != GUARD:
+    if (d / ".git").is_dir() and (
+            core.read(guard) != GUARD or str(guard.parent) not in core.read(d / ".git" / "config")):
         core.write(guard, GUARD, 0o755)
         core.git_data("config", "core.hooksPath", str(guard.parent))
 

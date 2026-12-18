@@ -61,11 +61,14 @@ The command is `~/cyber-lite/bin/lite`. Mostly you just talk to Claude.
 
 ## A new Mac
 
-Install the kit, then bring your data back before setup:
+Bring your data back first, in the Terminal app. Do not run `install` before it.
 
 ```
+git clone https://github.com/dmarzzz/cyber-lite ~/cyber-lite
+brew install restic
 ~/cyber-lite/bin/lite backup restore ~/lite --from PLACE
 ~/cyber-lite/bin/lite setup
+~/cyber-lite/bin/lite backup setup PLACE
 ```
 
 ## What comes next
