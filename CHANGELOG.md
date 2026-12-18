@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.2.0
+
+Every project in one place, and a backup.
+
+- `lite page` shows every area, project and task on one page. It opens only on your Mac.
+- Tasks with a name, the detail, and a note on where things stand. Claude reads the note when the next session starts.
+- A project page says what to read first, how to check the work, and what an agent must never do.
+- `lite project start` makes a fresh branch, runs the check and opens a task.
+- `lite backup` keeps an encrypted copy on your drive, your Mac mini or your own bucket, once a day. It is ready only after a test restore matches.
+- Areas you keep apart are now guarded for files too, not only search.
+
 ## 0.1.1
 
 Fixes from two test runs of the first version.

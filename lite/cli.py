@@ -59,14 +59,18 @@ def main(argv=None):
                        ("search-all", "the same, with areas that are kept apart. Claude has to ask before using it")):
         s = sub.add_parser(name, help=text)
         s.add_argument("words", nargs="+")
-        s.add_argument("--kind", choices=["memory", "project", "system", "session", "claude-memory", "instructions"])
+        s.add_argument("--kind", choices=["memory", "task", "project", "system", "session", "claude-memory", "instructions"])
         s.add_argument("--limit", type=int, default=8)
     s = sub.add_parser("import", help="list Claude's own memories from every account, or copy some in")
     s.add_argument("--take", default="", metavar="ID,ID")
     s.add_argument("--all", action="store_true", help="also list those from areas kept apart")
     sub.add_parser("undo", help="put every file back as it was")
     sub.add_parser("update", help="get the newest version")
+    from . import backup, page, projects, tasks
+    for part in (tasks, projects, page, backup):
+        part.add_parser(sub)
     sub.add_parser("hook")
+    sub.add_parser("guard")
     a = p.parse_args(argv)
     if not a.cmd:
         p.print_help()
@@ -74,6 +78,9 @@ def main(argv=None):
     if a.cmd == "hook":
         from . import hook
         return hook.main()
+    if a.cmd == "guard":
+        from . import guard
+        return guard.main()
     if a.cmd == "update":
         return update()
     from . import changes, doctor, memory, scan, search, setup
@@ -88,7 +95,12 @@ def main(argv=None):
         if said:
             print("Your notes are still in %s. Delete that folder if you do not want them." % core.tilde(core.data()))
         return 1 if any(l.startswith("could not") for l in said) else 0
+    if a.cmd == "backup":  # before claim(), so a restore on a new Mac finds the data folder still empty
+        return backup.main(a)
     setup.claim()
+    parts = {"task": tasks, "project": projects, "page": page}
+    if a.cmd in parts:
+        return parts[a.cmd].main(a)
     if a.cmd == "scan":
         report = scan.scan(a.allow)
         scan.save_report(report)

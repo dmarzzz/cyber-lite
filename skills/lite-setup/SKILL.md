@@ -73,4 +73,16 @@ After a yes, run `LITE setup --yes`, then `LITE doctor --prove`. The second one 
 
 If a file was left alone because something else manages it, show the block and where it belongs. Do not write it yourself.
 
+## 6. Projects and a backup
+
+Run `LITE project list`. For each project the user works on now, at most five, suggest three things from its files: what to read first, the one command that checks the work, and what an agent must never do there. Save what they agree to:
+
+`LITE project set ID --read README.md --check "npm test" --never "deploy or email customers"`
+
+Ask for the two or three things they are in the middle of and add them with `LITE task add "short name" --body "detail" --project ID`.
+
+Then offer the backup. It is encrypted on this Mac, with a key only they hold. Ask where it should go: an external drive, their own Mac mini, or their own storage bucket. The user runs the setup in the Terminal app, not through you, because the key is shown once and must not pass through Claude. Give them the line: `LITE backup setup DESTINATION`. Never ask to see the key.
+
+Last, open the page with every area on it: they can run `LITE page`.
+
 Finish with three lines: what works now, what is waiting in `~/lite/open.md`, and that `LITE undo` puts everything back. Tell them to start a new Claude session, since this one began before the setup.

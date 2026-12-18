@@ -19,7 +19,7 @@ CREATE TABLE chunks(id INTEGER PRIMARY KEY, file INTEGER, cwd TEXT, at TEXT);
 CREATE INDEX chunks_file ON chunks(file);
 CREATE VIRTUAL TABLE words USING fts5(title, text, tokenize='porter unicode61 remove_diacritics 2');
 """
-BOOST = {"memory": 2.5, "system": 2.5, "claude-memory": 2.0, "project": 1.5, "instructions": 1.5, "session": 1.0}
+BOOST = {"memory": 2.5, "task": 1.5, "system": 2.5, "claude-memory": 2.0, "project": 1.5, "instructions": 1.5, "session": 1.0}
 COMMON = set("a an and are as at be by do does for from how i in is it my of on or our that the this to was we what "
              "when where which who why with you".split())
 
@@ -90,7 +90,7 @@ def _sources():
             seen.add((st.st_dev, st.st_ino))
             into.append((kind, str(path), str(cwd), st))
     for kind, pattern in (("memory", "memory/*.md"), ("memory", "areas/*/memory/*.md"), ("system", "systems/*.md"),
-                          ("project", "areas/*/area.md"), ("project", "areas/*/projects/*.md")):
+                          ("project", "areas/*/area.md"), ("project", "areas/*/projects/*.md"), ("task", "areas/*/tasks/*.md")):
         for p in sorted(root.glob(pattern)):
             if p.name != "INDEX.md":
                 add(files, kind, p)
