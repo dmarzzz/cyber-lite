@@ -158,12 +158,12 @@ SECRET = re.compile(
     r"|\b(?:sk|pk|rk)[-_][A-Za-z0-9_-]{16,}"
     r"|\bgh[pousr]_[A-Za-z0-9]{20,}|\bgithub_pat_\w{20,}|\bglpat-[\w-]{16,}"
     r"|\bxox[abeprs]-[\w-]{10,}|\bAKIA[0-9A-Z]{16}\b|\bAIza[\w-]{30,}|\bya29\.[\w.-]{20,}"
-    r"|\b\d{8,10}:[A-Za-z0-9_-]{35}\b"
+    r"|(?<!\d)\d{8,10}:[A-Za-z0-9_-]{35}(?![\w-])"
     r"|\beyJ[\w-]{10,}\.[\w-]{10,}\.[\w-]+|\btskey-[\w-]{10,}"
     r"|(?<=://)[^/\s:@]+:[^/\s@]+(?=@)", re.S)
 ASSIGNED = re.compile(
-    r"(?i)([\w-]*(?:api[_-]?key|secret|token|passw(?:or)?d|passphrase|private[_-]?key)[\w-]*[\"']?\s*[:=]\s*[\"']?)"
-    r"([^\s\"',;]{6,})")
+    r"(?i)([\w-]*(?:api[_-]?key|secret|token|passw(?:or)?d|passphrase|private[_-]?key)[\w-]*[\"']?\s*[:=]\s*)"
+    r"(\"[^\"\n]{4,}\"?|'[^'\n]{4,}'?|(?:Bearer|Basic)\s+\S+|[^\s\"',;]{6,})")
 
 
 def redact(text):

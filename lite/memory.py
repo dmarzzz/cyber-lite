@@ -181,8 +181,7 @@ def remember(text, why="", how="", name="", type="correction", area=""):
 
 def _line(label, link, text, limit):
     text = _cut(core.redact(text), limit)
-    # A bare @word would make Claude Code import a file, so put it in code marks.
-    text = re.sub(r"`[^`]*`|(?<!\S)@\S+", lambda m: m.group() if m.group()[0] == "`" else "`" + m.group() + "`", text)
+    text = text.replace("@", "\uff20")  # Claude Code imports the file behind a plain @path, so use the wide form
     label = re.sub(r"[\[\]@]", "", _cut(core.redact(label), 80))
     return "- %s: %s" % ("[%s](%s)" % (label, link) if link else label, text)
 

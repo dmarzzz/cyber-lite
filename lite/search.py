@@ -10,7 +10,7 @@ from pathlib import Path
 
 from . import core, memory
 
-SCHEMA = 1
+SCHEMA = 2
 CHUNK = 1500
 TABLES = """
 CREATE TABLE files(id INTEGER PRIMARY KEY, path TEXT UNIQUE, kind TEXT, boost REAL, mtime INTEGER, size INTEGER,
@@ -169,7 +169,7 @@ def _read_session(path, offset, deadline):
             offset += len(line)
             user, text = _said(entry) if isinstance(entry, dict) else (False, "")
             if text:
-                text, here = _clean(text), _clean(str(entry.get("cwd") or cwd))
+                text, here = _clean(text), str(entry.get("cwd") or cwd)
                 if here != cwd or size > CHUNK or (user and size > CHUNK // 3):
                     flush()
                     size = 0

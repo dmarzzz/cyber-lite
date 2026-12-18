@@ -6,7 +6,7 @@ Claude Code that remembers how you work, across every project and every Claude a
 git clone https://github.com/dmarzzz/cyber-lite ~/cyber-lite && ~/cyber-lite/install
 ```
 
-Needs a Mac and Claude Code. Nothing else to install.
+Needs a Mac, Claude Code and Apple's command line tools. If the tools are missing, the installer says how to get them.
 
 ## What happens
 
@@ -23,7 +23,7 @@ What you already run always wins. Every question has a "decide later".
 
 ```
   ~/cyber-lite     this kit. Code only, from GitHub
-  ~/lite           your data. Stays on your Mac, never pushed
+  ~/lite           your data. Stays on your Mac
      memory/       one fact per file, plus a short index Claude reads every time
      areas/        your companies and projects, with their own notes
      systems/      what you already run, and how to reach it
@@ -38,16 +38,17 @@ It also adds a marked block to the top of each account's `CLAUDE.md`, and one se
 | | |
 |---|---|
 | `lite search WORDS` | search memory, projects and past sessions |
+| `lite search-all WORDS` | the same, including areas kept apart |
 | `lite remember "RULE" --why "REASON"` | save a correction. Claude does this for you |
 | `lite doctor --prove` | check it works, by asking a fresh Claude in each account |
 | `lite update` | get the newest version |
-| `lite undo` | put every changed file back |
+| `lite undo` | put every changed file back. Run it before deleting either folder |
 
 The command is `~/cyber-lite/bin/lite`. Mostly you just talk to Claude.
 
 ## Who can see your data
 
-- Nobody gets a copy from this kit. It has no server and sends nothing anywhere. `~/lite` refuses to be pushed.
+- Nobody gets a copy from this kit. It has no server and sends nothing anywhere. `~/lite` has no remote, and a check blocks `git push` there.
 - **Anthropic receives whatever Claude reads**, as it already does today. No tool that uses Claude can change that.
 - Things that look like keys or passwords are hidden before they reach the report or the search index. The match is by pattern, so an unusual one can slip through.
 - Areas you keep apart are hidden from each other in search. This prevents mix-ups. It is not a security wall.

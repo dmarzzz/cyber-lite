@@ -96,11 +96,17 @@ def put(path, meta, body, replace=False):
 def file_answers(a, report):
     """Turn the answers into Markdown files. Anything unanswered goes to open.md."""
     before = core.read_json(core.private() / "answers-applied.json", {})
-    if a.get("me"):
+
+    def same(kind, entry, path):
+        """Already filed and not changed since, so edits made by hand in the file stay."""
+        return path.exists() and entry in (before.get(kind) or [])
+    if a.get("me") and not (a["me"] == before.get("me") and (core.data() / "memory" / "about-me.md").exists()):
         memory.remember(a["me"], name="about-me", type="about")
     for area in a.get("areas") or []:
         paths = ", ".join(core.tilde(os.path.expanduser(p)) for p in area.get("paths", []))
         folder = core.data() / "areas" / core.slug(area["name"])
+        if same("areas", area, folder / "area.md"):
+            continue
         old = core.data() / "areas" / core.slug(str(area.get("was") or area["name"]))
         if old != folder and old.exists() and not folder.exists():
             os.rename(str(old), str(folder))
@@ -110,6 +116,8 @@ def file_answers(a, report):
         put(folder / "area.md", {"name": area["name"], "paths": paths, "was": ", ".join(sorted(gone)),
                                  "apart": "yes" if area.get("apart") else "no"}, "# " + area["name"])
     for s in a.get("systems") or []:
+        if same("systems", s, core.data() / "systems" / (core.slug(s["name"]) + ".md")):
+            continue
         put(core.data() / "systems" / (core.slug(s["name"]) + ".md"),
             {"name": s["name"], "choice": s.get("choice", "link"), "status": s.get("status", "active"),
              "area": s.get("area", ""), "description": core.redact(s.get("description", ""))},
@@ -134,8 +142,8 @@ def file_answers(a, report):
             questions += ["What should Claude do with %s: use it, read it, link it or leave it?" % i["name"]
                           for i in sec["items"] if i.get("name")][:5]
     path = core.data() / "open.md"
-    if a or not path.exists():
-        text = "# Waiting for an answer\n\n" + "".join("- %s\n" % q for q in questions or ["Nothing right now."])
+    if not path.exists() or (a and a.get("open") != before.get("open")):
+        text = "# Waiting for an answer\n\n" + "".join("- %s\n" % core.redact(q) for q in questions or ["Nothing right now."])
         if text != core.read(path):
             core.write(path, text)
 

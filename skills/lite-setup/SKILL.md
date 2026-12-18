@@ -44,7 +44,7 @@ One at a time. Give your suggested answer first and always offer "decide later".
 4. Which machine is home? Only if they have more than one Mac.
 5. The most useful open question about a system found.
 
-Then run `LITE import`. It lists what Claude remembered before, in every account. Pick the ones that are true in every project, and show them as a list to agree to. They are copied, never moved. Each shows its area. One from an area kept apart is filed in that area only.
+Then run `LITE import`. It lists what Claude remembered before, in every account. Pick the ones that are true in every project, and show them as a list to agree to. They are copied, never moved. Each shows its area. Those from areas kept apart are only counted. `LITE import --all` lists them, and taking one files it in its own area.
 
 ## 4. Show the plan
 

@@ -55,13 +55,15 @@ def main(argv=None):
     for f in ("why", "how", "name", "area"):
         s.add_argument("--" + f, default="")
     s.add_argument("--type", default="correction", choices=["about", "correction", "fact", "lesson"])
-    s = sub.add_parser("search", help="search memory, projects and past sessions")
-    s.add_argument("words", nargs="+")
-    s.add_argument("--all", action="store_true", help="include areas that are kept apart")
-    s.add_argument("--kind", choices=["memory", "project", "system", "session", "claude-memory", "instructions"])
-    s.add_argument("--limit", type=int, default=8)
+    for name, text in (("search", "search memory, projects and past sessions"),
+                       ("search-all", "the same, with areas that are kept apart. Claude has to ask before using it")):
+        s = sub.add_parser(name, help=text)
+        s.add_argument("words", nargs="+")
+        s.add_argument("--kind", choices=["memory", "project", "system", "session", "claude-memory", "instructions"])
+        s.add_argument("--limit", type=int, default=8)
     s = sub.add_parser("import", help="list Claude's own memories from every account, or copy some in")
     s.add_argument("--take", default="", metavar="ID,ID")
+    s.add_argument("--all", action="store_true", help="also list those from areas kept apart")
     sub.add_parser("undo", help="put every file back as it was")
     sub.add_parser("update", help="get the newest version")
     sub.add_parser("hook")
@@ -80,10 +82,12 @@ def main(argv=None):
     if a.cmd == "setup":
         return setup.main(a.plan, a.yes)
     if a.cmd == "undo":
-        for line in changes.undo() or ["There was nothing to undo."]:
+        said = changes.undo()
+        for line in said or ["There was nothing to undo."]:
             print(line)
-        print("Your notes are still in %s. Delete that folder if you do not want them." % core.tilde(core.data()))
-        return 0
+        if said:
+            print("Your notes are still in %s. Delete that folder if you do not want them." % core.tilde(core.data()))
+        return 1 if any(l.startswith("could not") for l in said) else 0
     setup.claim()
     if a.cmd == "scan":
         report = scan.scan(a.allow)
@@ -106,12 +110,18 @@ def main(argv=None):
             memory.build_index()
             core.save("import memories")
         else:
-            for c in memory.candidates():
-                print("%s  %s%s\n    %s  (%s)" % (c["id"], c["name"], "  [area: %s]" % c["area"] if c["area"] else "",
+            here = memory.area_for(os.getcwd())
+            apart = {x["slug"] for x in memory.areas() if x["apart"]} - {here["slug"] if here else ""}
+            found = memory.candidates()
+            shown = [c for c in found if a.all or c["area"] not in apart]
+            if len(shown) < len(found):
+                print("%d from areas kept apart are not listed. See them with --all." % (len(found) - len(shown)))
+            for c in shown:
+                print("%s  %s%s\n    %s  (%s)" % (c["id"], core.redact(c["name"]), "  [area: %s]" % c["area"] if c["area"] else "",
                                                  core.redact(c["description"]), core.tilde(c["path"])))
-    elif a.cmd == "search":
+    elif a.cmd in ("search", "search-all"):
         _, left = search.refresh(budget=10)
-        hits = search.search(" ".join(a.words), a.limit, memory.area_for(os.getcwd()), a.all, a.kind)
+        hits = search.search(" ".join(a.words), a.limit, memory.area_for(os.getcwd()), a.cmd == "search-all", a.kind)
         for h in hits:
             print("[%s] %s  %s\n  %s\n  %s\n" % (h["kind"], h["title"], (h["when"] or "")[:10],
                                                 " ".join(h["snippet"].split()), core.tilde(h["path"])))

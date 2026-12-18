@@ -80,7 +80,7 @@ class Search(HomeCase):
         search.refresh()
         self.no_secrets_in_data()  # search.db and any file beside it
         for word in ("permits", "password", "aws", "key", "tabs token"):
-            code, out = self.lite("search", word, "--all")
+            code, out = self.lite("search-all", word)
             self.assertEqual(0, code, out)
             self.no_secrets(out, "lite search " + word)
         self.same(before, snapshot(self.home))
