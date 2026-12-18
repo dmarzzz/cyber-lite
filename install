@@ -1,0 +1,38 @@
+#!/bin/bash
+# Checks for what the kit needs, looks at this Mac (read only), then hands over to Claude.
+set -eu
+KIT="$(cd "$(dirname "$0")" && pwd)"
+
+if [ "$(uname)" != "Darwin" ]; then echo "This kit is for macOS."; exit 1; fi
+if ! xcode-select -p >/dev/null 2>&1; then
+  echo "Apple's command line tools are missing. Run this, then try again:"
+  echo "  xcode-select --install"
+  exit 1
+fi
+if ! /usr/bin/python3 -c 'import sys; sys.exit(sys.version_info < (3, 9))'; then
+  echo "Python 3.9 or newer is needed. Update the command line tools, then try again."; exit 1
+fi
+
+echo "Looking at what you already have. Nothing is changed and nothing leaves this Mac."
+echo
+"$KIT/bin/lite" scan
+
+CLAUDE="$(command -v claude || true)"
+for p in "$HOME/.local/bin/claude" "$HOME/.claude/local/claude" /opt/homebrew/bin/claude /usr/local/bin/claude; do
+  if [ -z "$CLAUDE" ] && [ -x "$p" ]; then CLAUDE="$p"; fi
+done
+if [ -z "$CLAUDE" ]; then
+  echo "Claude Code was not found. Install it, or finish without it: $KIT/bin/lite setup"; exit 0
+fi
+
+echo
+echo "Next, Claude reads that report, asks at most five questions, and shows every change before making it."
+if [ -t 0 ]; then
+  read -r -p "Open Claude now? [Y/n] " yes
+  case "$yes" in
+    [nN]*) echo "Later: cd $KIT && claude, then say: follow skills/lite-setup/SKILL.md";;
+    *) cd "$KIT" && exec "$CLAUDE" "Read skills/lite-setup/SKILL.md and follow it.";;
+  esac
+else
+  echo "Run: cd $KIT && claude, then say: follow skills/lite-setup/SKILL.md"
+fi

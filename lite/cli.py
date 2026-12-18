@@ -1,0 +1,118 @@
+"""The lite command."""
+import argparse
+import os
+import re
+import sys
+
+from . import core
+
+
+def version_key(tag):
+    return tuple(int(n) for n in re.findall(r"\d+", tag))
+
+
+def update():
+    """Move the kit to the newest release, then show what it would change."""
+    def git(*a):
+        return core.run(["git", "-C", str(core.KIT)] + list(a), timeout=60)
+    if git("status", "--porcelain")[1].strip():
+        print("The kit folder has local edits, so it was not updated: %s" % core.tilde(core.KIT))
+        return 1
+    code, _, err = git("fetch", "-q", "--tags", "origin")
+    if code:
+        print("Could not reach GitHub: %s" % core.redact(err.strip()))
+        return 1
+    tags = [t for t in git("tag", "-l", "v*")[1].split() if re.match(r"^v\d+\.\d+\.\d+$", t)]
+    new = max(tags, key=version_key) if tags else "v0"
+    if version_key(new) <= version_key(core.VERSION):
+        print("You have the newest version, %s." % core.VERSION)
+        return 0
+    code, _, err = git("merge", "-q", "--ff-only", new)
+    if code:
+        print("Could not update: %s" % err.strip())
+        return 1
+    print("Updated from %s to %s.\n" % (core.VERSION, new[1:]))
+    for part in re.split(r"(?m)^(?=## )", core.read(core.KIT / "CHANGELOG.md"))[1:]:
+        if version_key(part.split("\n")[0]) > version_key(core.VERSION):
+            print(part.strip() + "\n")
+    sys.stdout.flush()
+    os.execv(sys.executable, [sys.executable, str(core.KIT / "bin" / "lite"), "setup"])
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(prog="lite", description="Claude Code that remembers how you work.")
+    p.add_argument("--version", action="version", version=core.VERSION)
+    sub = p.add_subparsers(dest="cmd", metavar="COMMAND")
+    s = sub.add_parser("scan", help="look at what is already on this Mac. Changes nothing")
+    s.add_argument("--allow", action="append", default=[], metavar="FOLDER", help="also look in this folder, such as Documents")
+    s = sub.add_parser("setup", help="show every change, ask once, then apply")
+    s.add_argument("--plan", action="store_true", help="only show the changes")
+    s.add_argument("--yes", action="store_true", help="apply without asking")
+    s = sub.add_parser("doctor", help="check that everything works")
+    s.add_argument("--prove", action="store_true", help="also ask a fresh Claude session in each account what it knows")
+    s = sub.add_parser("remember", help="save one fact or correction")
+    s.add_argument("text", nargs="+")
+    for f in ("why", "how", "name", "area"):
+        s.add_argument("--" + f, default="")
+    s.add_argument("--type", default="correction", choices=["about", "correction", "fact", "lesson"])
+    s = sub.add_parser("search", help="search memory, projects and past sessions")
+    s.add_argument("words", nargs="+")
+    s.add_argument("--all", action="store_true", help="include areas that are kept apart")
+    s.add_argument("--kind", choices=["memory", "project", "system", "session", "claude-memory", "instructions"])
+    s.add_argument("--limit", type=int, default=8)
+    s = sub.add_parser("import", help="list Claude's own memories from every account, or copy some in")
+    s.add_argument("--take", default="", metavar="ID,ID")
+    sub.add_parser("undo", help="put every file back as it was")
+    sub.add_parser("update", help="get the newest version")
+    sub.add_parser("hook")
+    a = p.parse_args(argv)
+    if not a.cmd:
+        p.print_help()
+        return 0
+    if a.cmd == "hook":
+        from . import hook
+        return hook.main()
+    if a.cmd == "update":
+        return update()
+    from . import changes, doctor, memory, scan, search, setup
+    if a.cmd == "doctor":
+        return doctor.main(a.prove)
+    if a.cmd == "setup":
+        return setup.main(a.plan, a.yes)
+    if a.cmd == "undo":
+        for line in changes.undo() or ["There was nothing to undo."]:
+            print(line)
+        print("Your notes are still in %s. Delete that folder if you do not want them." % core.tilde(core.data()))
+        return 0
+    setup.claim()
+    if a.cmd == "scan":
+        report = scan.scan(a.allow)
+        scan.save_report(report)
+        print(scan.to_markdown(report))
+        print("Saved to %s/report.md. Nothing else was changed." % core.tilde(core.private()))
+    elif a.cmd == "remember":
+        try:
+            path = memory.remember(" ".join(a.text), a.why, a.how, a.name, a.type, a.area)
+        except ValueError as e:
+            print(e)
+            return 1
+        print("Saved to %s" % core.tilde(path))
+    elif a.cmd == "import":
+        if a.take:
+            print("Copied %d. The originals stay where they are." % memory.take([i for i in a.take.split(",") if i]))
+            memory.build_index()
+            core.save("import memories")
+        else:
+            for c in memory.candidates():
+                print("%s  %s\n    %s  (%s)" % (c["id"], c["name"], core.redact(c["description"]), core.tilde(c["path"])))
+    elif a.cmd == "search":
+        _, left = search.refresh(budget=10)
+        hits = search.search(" ".join(a.words), a.limit, memory.area_for(os.getcwd()), a.all, a.kind)
+        for h in hits:
+            print("[%s] %s  %s\n  %s\n  %s\n" % (h["kind"], h["title"], (h["when"] or "")[:10],
+                                                " ".join(h["snippet"].split()), core.tilde(h["path"])))
+        if not hits:
+            print("Nothing found.")
+        if left:
+            print("%d files are not indexed yet. Search again to continue." % left)
+    return 0
