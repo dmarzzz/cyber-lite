@@ -30,9 +30,9 @@ FILES = {"deps": re.compile(r"(package\.json|pyproject\.toml|Pipfile|setup\.py|.
          "code": re.compile(r"(?!setup\.py).*\.(py|[cm]?js|tsx?)$"), "mcp": re.compile(r"\.mcp\.json$"),
          "env": re.compile(r"\.env(?!.*(example|sample|template))")}
 SCRIPT = re.compile(r"(?i)python|node|bun|deno|uv|tsx|npm")
-BOT_LIBS = {"python-telegram-bot": "python-telegram-bot", "telegram": "python-telegram-bot", "aiogram": "aiogram",
-            "pytelegrambotapi": "telebot", "telebot": "telebot", "telethon": "telethon", "grammy": "grammy",
-            "telegraf": "telegraf", "node-telegram-bot-api": "node-telegram-bot-api"}
+BOT_PACKAGES = {"python-telegram-bot", "aiogram", "pytelegrambotapi", "telebot", "telethon", "grammy", "telegraf",
+                "node-telegram-bot-api"}
+BOT_LIBS = {"pytelegrambotapi": "telebot", "telegram": "python-telegram-bot"}
 BOT_IMPORT = re.compile(
     r"^\s*(?:from|import)\s+(telegram(?=\.ext|\s+import\s+\(?\s*(?:Bot|Update|Inline|Reply))|aiogram|telebot|telethon)\b"
     r"|(?:from|require\(|import)\s*[\"'](?:npm:)?(grammy|telegraf|node-telegram-bot-api)\b", re.M)
@@ -68,8 +68,8 @@ def program(path):
 
 
 def why(code, err=""):
-    known = {127: "not installed", 124: "no answer in time"}
-    return known.get(code) or ("not allowed" if re.search(r"(?i)not permitted|denied", err) else "could not check")
+    return {127: "not installed", 124: "no answer in time"}.get(code) or (
+        "not allowed" if re.search(r"(?i)not permitted|denied", err) else "could not check")
 
 
 def inside(path, folder):
@@ -102,7 +102,7 @@ class Look:
         self.home, self.kept, self.lock = str(core.home()), {}, threading.Lock()
         agreed = {os.path.basename(str(a).rstrip("/")).lower() for a in allow}
         self.guarded = [g for g in GUARDED if g.lower() not in agreed]
-        self.unseen = [g for g in self.guarded if os.path.lexists(os.path.join(self.home, g))]
+        self.unseen = [g for g in self.guarded if g != "Library" and os.path.lexists(os.path.join(self.home, g))]
 
     def ok(self, path):
         """False if opening this path, after following links, would enter a guarded folder."""
@@ -124,18 +124,15 @@ class Look:
             return ""
 
     def json(self, path):
-        """A JSON object, {} if the file is missing, None if it is broken."""
+        """A JSON object, {} if the file is missing or broken."""
         try:
-            got = json.loads(self.text(path, 50000000) or "{}")
-            return got if isinstance(got, dict) else None
+            got = json.loads(self.text(path, 50000000))
         except ValueError:
-            return None
+            got = {}
+        return got if isinstance(got, dict) else {}
 
     def names(self, folder):
-        try:
-            return sorted(n for n in os.listdir(str(folder)) if n[:1] != ".") if self.ok(folder) else []
-        except OSError:
-            return []
+        return sorted(n for n in os.listdir(str(folder)) if n[0] != ".") if os.path.isdir(folder) and self.ok(folder) else []
 
     def app(self, name):
         return any(os.path.exists("%s/%s.app" % (d, name)) for d in APPS + [self.home + "/Applications"])
@@ -152,11 +149,7 @@ class Look:
         own = {os.path.realpath(str(core.data())), os.path.realpath(str(core.KIT))}
         mounts = set(re.findall(r" on (/.*?) \(", core.run(["mount"], 3)[1]))  # other disks and shares can hang
 
-        def refused(e):
-            if isinstance(e, PermissionError):
-                t["notes"].append("Not allowed to open %s" % e.filename)
-
-        for d, dirs, files in os.walk(self.home, onerror=refused):
+        for d, dirs, files in os.walk(self.home, onerror=lambda e: t["notes"].append("Not allowed to open %s" % e.filename)):
             if time.time() > end:
                 t["notes"].append("Stopped at the %d second limit, so some folders were not seen." % WALK_SECONDS)
                 break
@@ -224,12 +217,11 @@ class Look:
         """User LaunchAgents: {label: plist dict}."""
         folder, out = self.home + "/Library/LaunchAgents", {}
         for n in sorted(os.listdir(folder)) if os.path.isdir(folder) else []:
-            if n.endswith(".plist"):
-                try:
-                    p = plistlib.loads(Path(folder, n).read_bytes())
-                    out[clean(p.get("Label") or n[:-6], 80)] = p
-                except Exception:
-                    out[clean(n[:-6], 80)] = {}
+            try:
+                p = plistlib.loads(Path(folder, n).read_bytes())
+            except Exception:
+                p = {}
+            out[clean(p.get("Label") or n.replace(".plist", ""), 80)] = p
         return out
 
     @once
@@ -250,15 +242,14 @@ class Look:
     @once
     def mcp(self):
         """[(name, transport, where it is set, looks like a memory server)]. Never commands, env or addresses."""
-        sources = [(j.get("mcpServers"), os.path.dirname(f)) for f in self.tree()["mcp"] for j in [self.json(f) or {}]]
+        sources = [(self.json(f), os.path.dirname(f)) for f in self.tree()["mcp"]]
         for d in core.config_dirs():
             main = str(d) == self.home + "/.claude" and not (d / ".claude.json").exists()
-            j = self.json(Path(self.home, ".claude.json") if main else d / ".claude.json") or {}
-            blocks = [j] + [p for p in (j.get("projects") or {}).values() if isinstance(p, dict)]
-            sources += [(b.get("mcpServers"), str(d)) for b in blocks]
+            j = self.json(Path(self.home, ".claude.json") if main else d / ".claude.json")
+            sources += [(block, str(d)) for block in [j] + list((j.get("projects") or {}).values())]
         out = set()
-        for servers, where in sources:
-            for name, s in (servers or {}).items():
+        for block, where in sources:
+            for name, s in (block.get("mcpServers") or {}).items():
                 kind = s.get("type") or ("stdio" if s.get("command") else "http")
                 words = " ".join([name, str(s.get("command"))] + [str(a) for a in s.get("args") or []])
                 name = "unnamed" if "://" in name else clean(name, 60)
@@ -310,11 +301,7 @@ def claude(look):
             notes.append("%s %s" % (d, "is in a folder that was not looked at" if d.is_dir() else "does not exist yet"))
             continue
         hooks, plugins, mode = Counter(), set(), "default"
-        for name in ("settings.json", "settings.local.json"):
-            s = look.json(d / name)
-            if s is None:
-                notes.append("%s is not valid JSON" % (d / name))
-                continue
+        for s in (look.json(d / "settings.json"), look.json(d / "settings.local.json")):
             for event, groups in (s.get("hooks") or {}).items():
                 hooks[clean(event, 40)] += sum(len(g.get("hooks") or []) for g in groups)
             plugins |= {clean(k, 60) for k, v in (s.get("enabledPlugins") or {}).items() if v}
@@ -359,7 +346,7 @@ def agents(look):
             missing.append(name)
             continue
         mcp = re.findall(r"(?m)^\[mcp_servers\.\"?([\w -]+)\"?\]", look.text(d / "config.toml"))
-        mcp += (look.json(d / "mcp.json") or {}).get("mcpServers") or {}
+        mcp += look.json(d / "mcp.json").get("mcpServers") or {}
         items.append({"name": name, "found": [w for w, yes in ways.items() if yes], "path": str(d) if d.is_dir() else "",
                       "mcp": [clean(m, 60) for m in mcp], "instructions": [
                           "%s (%d bytes)" % (d / f, (d / f).stat().st_size) for f in files if (d / f).is_file()]})
@@ -392,24 +379,23 @@ def background(look):
     code, out, err = core.run(["lsof", "-nPw", "-iTCP", "-sTCP:LISTEN", "-Fcn"], 6)
     if code and (code != 1 or err.strip()):
         notes.append("Open ports: " + why(code, err))
-    ports, who = {}, ""
+    ports, who = Counter(), ""
     for line in out.splitlines():
+        host, _, port = line[1:].rpartition(":")
         if line[:1] == "c":
             who = program(line[1:].replace("\\x20", " "))
-        elif line[:1] == "n" and line.rsplit(":", 1)[-1].isdigit():
-            host, port = line[1:].rsplit(":", 1)
-            reach = "this Mac only" if host in ("127.0.0.1", "[::1]", "localhost") else "other devices can reach it"
-            ports.setdefault((who, reach), set()).add(int(port))
-    items += [{"name": who, "kind": "open port", "ports": sorted(n), "reach": reach} for (who, reach), n in sorted(ports.items())]
+        elif port.isdigit():
+            ports[who, int(port)] |= host not in ("127.0.0.1", "[::1]", "localhost")
+    items += [{"name": who, "kind": "open port", "port": port, "reach": "other devices may reach it" if wide else "this Mac only"}
+              for (who, port), wide in sorted(ports.items())]
     return {"items": items, "notes": notes}
 
 
 def telegram(look):
     tree, found, notes = look.tree(), {}, look.tree_notes()
     for folder, names in look.deps().items():
-        libs = {BOT_LIBS[n] for n in names & set(BOT_LIBS) if n != "telegram"}
-        if libs:
-            found[folder] = libs
+        if names & BOT_PACKAGES:
+            found[folder] = {BOT_LIBS.get(n, n) for n in names & BOT_PACKAGES}
     code = sorted(tree["code"], key=lambda p: not re.search(r"(?i)bot|telegram|tg", p[len(look.home):]))
     end = time.time() + CODE_SECONDS
     for seen, path in enumerate(code):
@@ -419,7 +405,8 @@ def telegram(look):
         text = look.text(path, 60000, walked=True)
         if not re.search(r"telegra|aiogram|telebot|telethon|grammy", text):
             continue
-        libs = {BOT_LIBS[a or b] for a, b in BOT_IMPORT.findall(text)} | ({DIRECT} if BOT_CALL.search(text) else set())
+        libs = {BOT_LIBS.get(a or b, a or b) for a, b in BOT_IMPORT.findall(text)}
+        libs |= {DIRECT} if BOT_CALL.search(text) else set()
         if libs:
             here = d = os.path.dirname(path)
             while d not in look.deps() and d not in tree["repos"] and d != look.home:
@@ -440,7 +427,8 @@ def telegram(look):
             "bot_key_is_in": [p for p in tree["env"] if inside(p, place) and BOT_KEY.search(look.text(p, walked=True))][:3],
             "started_by": [n for n, p in look.jobs().items() if place + "/" in json.dumps(p, default=str) + "/"][:3]})
     for d in core.config_dirs():
-        on = any(k.startswith("telegram@") and v for k, v in ((look.json(d / "settings.json") or {}).get("enabledPlugins") or {}).items())
+        plugins = look.json(d / "settings.json").get("enabledPlugins") or {}
+        on = any(k.startswith("telegram@") and v for k, v in plugins.items())
         key = d / "channels" / "telegram" / ".env"
         if on or key.parent.is_dir():
             runs = any(re.search(r"plugins/\S*telegram|plugin:telegram", args) for _, args, _ in procs)
@@ -491,25 +479,21 @@ def knowledge(look):
 
 def network(look):
     tool, item = shutil.which("tailscale"), {"name": "Tailscale", "state": "installed, not running"}
-    if not tool:
-        if not os.path.exists(TAILSCALE_APP):
-            return {"items": [], "status": "not installed", "notes": absent(["Tailscale"])}
-        if not any("tailscale" in p[0].lower() for p in look.processes()):  # never open the app ourselves
-            return {"items": [item]}
-        tool = TAILSCALE_APP
+    if not tool and not os.path.exists(TAILSCALE_APP):
+        return {"items": [], "status": "not installed", "notes": absent(["Tailscale"])}
+    if not tool and not any("tailscale" in p[0].lower() for p in look.processes()):
+        return {"items": [item]}  # asking through the app could open it
 
     def ask(*args):
-        code, out, err = core.run([tool] + list(args) + ["--json"], 5, env=dict(os.environ, TAILSCALE_BE_CLI="1"))
-        try:
-            return json.loads(out or "{}") or {}, why(code, err) if code else ""
-        except ValueError:
-            return {}, why(code, err)
+        env = dict(os.environ, TAILSCALE_BE_CLI="1")
+        code, out, err = core.run([tool or TAILSCALE_APP] + list(args) + ["--json"], 5, env=env)
+        return (json.loads(out or "{}") or {}, "") if code == 0 else ({}, why(code, err))
     status, problem = ask("status")
-    if not status:
-        return {"items": [item], "notes": ["Tailscale status: " + problem] if problem else []}
-    state = clean(status.get("BackendState") or "unknown", 30)
+    state = status.get("BackendState")
+    if problem or not state:
+        return {"items": [item], "notes": ["Tailscale status: " + (problem or "empty answer")]}
     item["state"] = {"Running": "signed in and connected", "NeedsLogin": "not signed in",
-                     "Stopped": "signed in, turned off"}.get(state, state)
+                     "Stopped": "signed in, turned off"}.get(state, clean(state, 30))
     if state == "Running":
         peers = [p for p in (status.get("Peer") or {}).values() if "mullvad" not in str(p.get("DNSName"))]
         item["devices"] = dict(Counter(clean(p.get("OS") or "other", 20) for p in [status.get("Self") or {}] + peers))
@@ -530,15 +514,6 @@ def remote_of(url):
     return clean(m.group(1), 80), clean("/".join(path.split("/")[-2:]), 120)
 
 
-def first_line(text):
-    """The first plain sentence of a README."""
-    for line in text.splitlines():
-        line = re.sub(r"!?\[([^\]]*)\]\([^)]*\)|[*`]", r"\1", line.strip())
-        if len(line) > 15 and re.match(r"[\w\"']", line):
-            return clean(line)
-    return ""
-
-
 def projects(look):
     tree, notes, end = look.tree(), look.tree_notes(), time.time() + GIT_SECONDS
     known = {os.path.realpath(r) for r in tree["repos"]}
@@ -547,9 +522,6 @@ def projects(look):
         notes.append("%d extra working copies of these repos are not listed" % (len(tree["worktrees"]) - len(extra)))
     if not look.has_git():
         notes.append("git: not installed, so last commits and unsaved changes are unknown")
-
-    def touched(d):
-        return os.path.getmtime(d + "/.git/index") if os.path.exists(d + "/.git/index") else 0
 
     def one(pair):
         d, main = pair
@@ -561,13 +533,15 @@ def projects(look):
         last = look.git(d, "log", "-1", "--format=%cs") if ask else None
         state = look.git(d, "status", "--porcelain", "--ignore-submodules=all") if ask else None
         readme = next((n for n in look.names(d) if n.lower().startswith("readme")), "README.md")
+        lines = [re.sub(r"!?\[([^\]]*)\]\([^)]*\)|[*`]", r"\1", line.strip())
+                 for line in look.text(d + "/" + readme, 6000).splitlines()]
         return {"name": os.path.basename(d), "path": d, "remote_host": host, "remote": remote,
                 "last_commit": (last or "").strip(), "dirty": None if state is None else bool(state.strip()),
                 "claude_md": os.path.exists(d + "/CLAUDE.md"), "agents_md": os.path.exists(d + "/AGENTS.md"),
-                "readme": first_line(look.text(d + "/" + readme, 6000))}
+                "readme": clean(next((x for x in lines if len(x) > 15 and re.match(r"[\w\"']", x)), ""))}
 
     with ThreadPoolExecutor(8) as pool:
-        items = list(pool.map(one, [(r, r) for r in sorted(tree["repos"], key=touched, reverse=True)] + extra))
+        items = list(pool.map(one, [(r, r) for r in sorted(tree["repos"], key=lambda r: os.stat(r + "/.git").st_mtime, reverse=True)] + extra))
     unknown = sum(i["dirty"] is None for i in items)
     if unknown:
         notes.append("%d repos could not be checked for unsaved changes in the time allowed" % unknown)
@@ -596,9 +570,7 @@ def scrub(value):
     """Last pass over everything that leaves the scan."""
     if isinstance(value, dict):
         return {scrub(k): scrub(v) for k, v in value.items()}
-    if isinstance(value, list):
-        return [scrub(v) for v in value]
-    return core.redact(value) if isinstance(value, str) else value
+    return [scrub(v) for v in value] if isinstance(value, list) else core.redact(value) if isinstance(value, str) else value
 
 
 def scan(allow=()):
@@ -607,13 +579,12 @@ def scan(allow=()):
 
     def work(fn):
         try:
-            got = fn(look)
-            done[fn.__name__] = scrub({
-                "count": len(got["items"]), "status": got.get("status") or ("ok" if got["items"] else "nothing found"),
-                "items": got["items"], "notes": got.get("notes", [])})
+            got = dict({"status": "", "notes": []}, **fn(look))
+            got["status"] = got["status"] or ("ok" if got["items"] else "nothing found")
         except Exception as e:
-            done[fn.__name__] = {"count": 0, "status": "not allowed" if isinstance(e, PermissionError) else "not looked at",
-                                 "items": [], "notes": ["This part failed: %s %s" % (type(e).__name__, clean(e))]}
+            got = {"status": "not allowed" if isinstance(e, PermissionError) else "not looked at", "items": [],
+                   "notes": ["This part failed: %s %s" % (type(e).__name__, clean(e))]}
+        done[fn] = scrub(dict(got, count=len(got["items"])))
     threads = [threading.Thread(target=work, args=(s[0],), daemon=True) for s in SECTIONS]
     for t in threads:
         t.start()
@@ -621,7 +592,7 @@ def scan(allow=()):
         t.join(max(0, end - time.time()))
     late = {"count": 0, "status": "not looked at", "items": [], "notes": ["This part took too long, so it was skipped."]}
     return {"version": core.VERSION, "when": datetime.now().astimezone().isoformat(timespec="seconds"),
-            "sections": [dict({"key": fn.__name__, "title": title, "checked": checked}, **done.get(fn.__name__, late))
+            "sections": [dict({"key": fn.__name__, "title": title, "checked": checked}, **done.get(fn, late))
                          for fn, title, checked in SECTIONS]}
 
 

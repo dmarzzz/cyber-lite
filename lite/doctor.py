@@ -90,7 +90,7 @@ def main(with_proof=False):
     checks = [(False, b) for b in bad]
     if not bad:
         n = len(core.read_json(core.data() / "installed.json")["changes"])
-        checks.append((True, "all %d changes are in place, in %d Claude accounts" % (n, len(core.config_dirs()))))
+        checks.append((True, "all %d changes are in place. Claude accounts covered: %d" % (n, len(core.config_dirs()))))
         size = (core.data() / "memory" / "INDEX.md").stat().st_size
         checks.append((True, "the memory index is %.1f KB of %d KB" % (size / 1024, core.INDEX_CAP // 1024)))
         checks.append((True, "%s is private and has no remote" % core.tilde(core.data())))
